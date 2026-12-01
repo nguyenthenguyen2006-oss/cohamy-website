@@ -135,6 +135,8 @@ function parseNumeric(val: unknown): number | null {
  return Number.isFinite(num) ? num : null;
 }
 
+let spreadsheetTextCollator: Intl.Collator | undefined;
+
 export function CrmSpreadsheet<T>({
  sheetKey,
  title,
@@ -330,38 +332,36 @@ export function CrmSpreadsheet<T>({
  // Filter & sort rows
  const processedRows = useMemo(() => {
   const q = quickSearch.trim().toLowerCase();
-  let list = rows.filter((row, idx) => {
+  const filters = columns.flatMap(column => {
+   const filter = colFilters[column.key];
+   if (!filter) return [];
+   return [{column, mode: filter.mode, text: filter.text?.trim().toLowerCase(),
+    min: parseNumeric(filter.min), max: parseNumeric(filter.max), from: filter.from, to: filter.to}];
+  });
+  const list = rows.filter((row, idx) => {
    const rKey = getRowKey(row, idx);
    if (q) {
     const matchAny = columns.some(col => readCellRaw(row, col, rKey).toLowerCase().includes(q));
     if (!matchAny) return false;
    }
-   for (const col of columns) {
-    const f = colFilters[col.key];
-    if (!f) continue;
-    const raw = readCellRaw(row, col, rKey).trim();
-    if (f.mode === 'BLANK' && raw !== '') return false;
-    if (f.mode === 'NOT_BLANK' && raw === '') return false;
-    if (f.text && !raw.toLowerCase().includes(f.text.trim().toLowerCase())) return false;
-    if (f.min !== undefined && f.min !== '') {
-     const num = parseNumeric(raw);
-     const minNum = parseNumeric(f.min);
-     if (minNum !== null && (num === null || num < minNum)) return false;
+   for (const {column, mode, text, min, max, from, to} of filters) {
+    const raw = readCellRaw(row, column, rKey).trim();
+    if (mode === 'BLANK' && raw !== '') return false;
+    if (mode === 'NOT_BLANK' && raw === '') return false;
+    if (text && !raw.toLowerCase().includes(text)) return false;
+    if (min !== null || max !== null) {
+     const value = parseNumeric(raw);
+     if (value === null || (min !== null && value < min) || (max !== null && value > max)) return false;
     }
-    if (f.max !== undefined && f.max !== '') {
-     const num = parseNumeric(raw);
-     const maxNum = parseNumeric(f.max);
-     if (maxNum !== null && (num === null || num > maxNum)) return false;
-    }
-    if (f.from && raw.slice(0, 10) < f.from) return false;
-    if (f.to && raw.slice(0, 10) > f.to) return false;
+    if (from && raw.slice(0, 10) < from) return false;
+    if (to && raw.slice(0, 10) > to) return false;
    }
    return true;
   });
 
   if (sorts.length > 0) {
    const colMap = new Map(columns.map(c => [c.key, c]));
-   list = [...list].sort((a, b) => {
+   list.sort((a, b) => {
     for (const s of sorts) {
      const col = colMap.get(s.key);
      if (!col) continue;
@@ -373,7 +373,8 @@ export function CrmSpreadsheet<T>({
       const nb = parseNumeric(vb) ?? -Infinity;
       cmp = na === nb ? 0 : na < nb ? -1 : 1;
      } else {
-      cmp = va.localeCompare(vb, 'vi', {numeric: true, sensitivity: 'base'});
+      spreadsheetTextCollator ??= new Intl.Collator('vi', {numeric: true, sensitivity: 'base'});
+      cmp = spreadsheetTextCollator.compare(va, vb);
      }
      if (cmp !== 0) return s.dir === 'asc' ? cmp : -cmp;
     }
