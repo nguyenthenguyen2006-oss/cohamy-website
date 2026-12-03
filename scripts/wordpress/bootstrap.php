@@ -10,15 +10,15 @@ require $root.'/wp-load.php';
 if (!defined('COHAMY_LOCAL_SETUP') || !COHAMY_LOCAL_SETUP) throw new RuntimeException('Local-only bootstrap refused.');
 require_once ABSPATH.'wp-admin/includes/upgrade.php';
 require_once ABSPATH.'wp-admin/includes/plugin.php';
-// WP_INSTALLING deliberately skips active plugins; load only this isolated CMS's required plugins.
-require_once WP_PLUGIN_DIR.'/seo-by-rank-math/rank-math.php';
-require_once WP_PLUGIN_DIR.'/cohamy-headless-bridge/cohamy-headless-bridge.php';
 $credential_file=$argv[2];
 $credentials=file_exists($credential_file) ? json_decode(file_get_contents($credential_file),true) : null;
 if (!$credentials) {
     $credentials=['admin'=>['username'=>'cohamy-local-admin','password'=>bin2hex(random_bytes(18))],'writer'=>['username'=>'cohamy-local-writer','password'=>bin2hex(random_bytes(18))],'reviewer'=>['username'=>'cohamy-local-reviewer','password'=>bin2hex(random_bytes(18))]];
 }
 if (!is_blog_installed()) wp_install('Cohamy',$credentials['admin']['username'],'local-admin@example.test',true,'',$credentials['admin']['password']);
+// WP_INSTALLING skips active plugins. Load these after the core tables exist.
+require_once WP_PLUGIN_DIR.'/seo-by-rank-math/rank-math.php';
+require_once WP_PLUGIN_DIR.'/cohamy-headless-bridge/cohamy-headless-bridge.php';
 foreach (['seo-by-rank-math/rank-math.php','cohamy-headless-bridge/cohamy-headless-bridge.php'] as $plugin) {
     $result=activate_plugin($plugin,'',false,true); if (is_wp_error($result)) throw new RuntimeException($result->get_error_message());
 }
