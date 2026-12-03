@@ -6,6 +6,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { NextIntlClientProvider } from "next-intl";
 import sharp from "sharp";
+import ts from "typescript";
 import {
   unstable_doesMiddlewareMatch,
   unstable_getResponseFromNextConfig,
@@ -13,9 +14,6 @@ import {
 import nextConfig from "@/next.config";
 import { config as proxyConfig } from "@/proxy";
 import { BlogCard } from "@/components/BlogCard";
-import { dynamic as blogDetailDynamic } from "@/app/[locale]/blog/[slug]/page";
-import { dynamic as blogListDynamic } from "@/app/[locale]/blog/page";
-import { dynamic as sitemapDynamic } from "@/app/sitemap.xml/route";
 import {
   BLOG_HEADERS,
   blogRowSchema,
@@ -161,7 +159,7 @@ function verifySchemaAndSchedule() {
   );
 }
 
-function verifySearchIndexContract() {
+async function verifySearchIndexContract() {
   const updatedAt = "2026-07-28T08:30:00.000Z";
   const publishedVi = baseRow({
     id: "published-vi",
@@ -316,9 +314,27 @@ function verifySearchIndexContract() {
 
   assert.deepEqual(ADMIN_ROBOTS, { index: false, follow: false });
   assert.match(ADMIN_X_ROBOTS_TAG, /\bnoindex\b/u);
-  assert.equal(blogDetailDynamic, "force-dynamic");
-  assert.equal(blogListDynamic, "force-dynamic");
-  assert.equal(sitemapDynamic, "force-dynamic");
+  // Inspect Next.js route config without loading page modules or their bundled assets.
+  const dynamicRoutes = [
+    "app/[locale]/blog/[slug]/page.tsx",
+    "app/[locale]/blog/page.tsx",
+    "app/sitemap.xml/route.ts",
+  ];
+  await Promise.all(dynamicRoutes.map(async (route) => {
+    const source = await readFile(path.resolve(route), "utf8");
+    const file = ts.createSourceFile(route, source, ts.ScriptTarget.Latest);
+    const dynamic = file.statements
+      .filter(ts.isVariableStatement)
+      .filter((statement) =>
+        statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword) &&
+        (statement.declarationList.flags & ts.NodeFlags.Const) !== 0,
+      )
+      .flatMap((statement) => statement.declarationList.declarations)
+      .find((declaration) => ts.isIdentifier(declaration.name) && declaration.name.text === "dynamic");
+    const value = dynamic?.initializer;
+    assert.ok(value && ts.isStringLiteral(value), `${route} must export a static dynamic mode`);
+    assert.equal(value.text, "force-dynamic", route);
+  }));
 }
 
 function verifyCrawlableListingPagination() {
@@ -511,7 +527,7 @@ function verifyProxyMatcher() {
 async function main() {
   await verifySanitizer();
   verifySchemaAndSchedule();
-  verifySearchIndexContract();
+  await verifySearchIndexContract();
   verifyCrawlableListingPagination();
   await verifyAuthAndRateLimit();
   await verifyNextConfigSearchHeaders();
